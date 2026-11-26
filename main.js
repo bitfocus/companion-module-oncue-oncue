@@ -5,7 +5,7 @@ class OnCueInstance extends InstanceBase {
 
   constructor(internal) {
     super(internal);
-    this.state = { timer: {}, teleprompter: {}, player: {} };
+    this.state = { timer: {}, teleprompter: {}, player: {}, presenter: {} };
     this.blinkState = false;
   }
 
@@ -54,7 +54,7 @@ class OnCueInstance extends InstanceBase {
   }
 
   // ─── HTTP helpers ────────────────────────────────────────────────────────
-  async sendCommand(moduleKey, action, extra = {}) {
+  async sendCommand(moduleKey, action, extra = {}, timeout = 2000) {
     return new Promise((resolve) => {
       const body = JSON.stringify({ module: moduleKey, action, ...extra });
       const options = {
@@ -66,9 +66,9 @@ class OnCueInstance extends InstanceBase {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body)
         },
-        timeout: 2000
+        timeout
       };
-      const req = http.request(options, () => resolve(true));
+      const req = http.request(options, (res) => { res.resume(); resolve(true); });
       req.on('error', () => resolve(false));
       req.on('timeout', () => { req.destroy(); resolve(false); });
       req.write(body);
@@ -76,12 +76,12 @@ class OnCueInstance extends InstanceBase {
     });
   }
 
-  async fetchState() {
+  async fetchState(path = '/api/state') {
     return new Promise((resolve) => {
       const options = {
         hostname: this.config.host || '127.0.0.1',
         port: this.config.port || 9999,
-        path: '/api/state',
+        path,
         method: 'GET',
         timeout: 1500
       };
@@ -152,6 +152,43 @@ class OnCueInstance extends InstanceBase {
         callback: async (action) => { await this.sendCommand('timer', command, this.onOffToggleParams(action.options.state)); }
       }
     };
+  }
+
+  // Presenter (OnCue 1.0.3+): the command only answers once PowerPoint is done,
+  // so it gets a longer timeout than the other modules.
+  async presenterCommand(action, extra = {}) {
+    return this.sendCommand('presenter', action, extra, 15000);
+  }
+
+  // Blocks and presentations come from /api/presenter (OnCue's internal ids).
+  // Number = position in the list (1 = first); a name matches part of it.
+  static pickByNumberOrName(list, number, name) {
+    const n = String(name || '').trim().toLowerCase();
+    if (n) return list.find((x) => String(x.name || '').toLowerCase().includes(n)) || null;
+    return list[(Number(number) || 1) - 1] || null;
+  }
+
+  async presenterStart(blockNumber, blockName, itemNumber) {
+    const d = await this.fetchState('/api/presenter');
+    if (!d || !d.open) { this.log('warn', 'Presenter: not open in OnCue'); return; }
+    const block = OnCueInstance.pickByNumberOrName(d.blocks || [], blockNumber, blockName);
+    if (!block) { this.log('warn', 'Presenter: block not found'); return; }
+    const extra = { blockId: block.id };
+    if (Number(itemNumber) > 0) {
+      const item = (block.items || [])[Number(itemNumber) - 1];
+      if (!item) { this.log('warn', 'Presenter: presentation not found in the block'); return; }
+      extra.itemId = item.id;
+    }
+    await this.presenterCommand('start', extra);
+  }
+
+  async presenterGotoItem(itemNumber, itemName) {
+    const d = await this.fetchState('/api/presenter');
+    if (!d || !d.open || !d.active) return;
+    const block = (d.blocks || []).find((b) => b.id === d.blockId);
+    const item = block && OnCueInstance.pickByNumberOrName(block.items || [], itemNumber, itemName);
+    if (!item) { this.log('warn', 'Presenter: presentation not found in the block on air'); return; }
+    if (item.id !== d.itemId) await this.presenterCommand('item', { itemId: item.id });
   }
 
   // ─── Actions ─────────────────────────────────────────────────────────────
@@ -384,7 +421,41 @@ class OnCueInstance extends InstanceBase {
           { type: 'number', id: 'delta', label: 'Adjustment (%, use negative to decrease)', default: 5, min: -100, max: 100 }
         ],
         callback: async (action) => { await this.sendCommand('player', 'adjustpadvolume', { pad: action.options.pad, delta: action.options.delta }); }
-      }
+      },
+
+      // ── Presenter (OnCue 1.0.3+) ───────────────────────────────────────
+      presenter_next: { name: 'Presenter: Next (slide or animation click)', options: [], callback: async () => { await this.presenterCommand('next'); } },
+      presenter_prev: { name: 'Presenter: Previous', options: [], callback: async () => { await this.presenterCommand('prev'); } },
+      presenter_goto: {
+        name: 'Presenter: Go to Slide/Page',
+        options: [{ type: 'number', id: 'slide', label: 'Slide or page number', default: 1, min: 1, max: 9999 }],
+        callback: async (action) => { await this.presenterCommand('goto', { slide: action.options.slide }); }
+      },
+      presenter_black: { name: 'Presenter: Black Screen (press again to return to the slide)', options: [], callback: async () => { await this.presenterCommand('black'); } },
+      presenter_white: { name: 'Presenter: White Screen (press again to return to the slide)', options: [], callback: async () => { await this.presenterCommand('white'); } },
+      presenter_hold:  { name: 'Presenter: Hold Screen (press again to return to the slide)', options: [], callback: async () => { await this.presenterCommand('hold'); } },
+      presenter_clear: { name: 'Presenter: Return to the Slide (clear black/white/hold)', options: [], callback: async () => { await this.presenterCommand('clear'); } },
+      presenter_next_item: { name: 'Presenter: Next Presentation in the Block', options: [], callback: async () => { await this.presenterCommand('nextItem'); } },
+      presenter_prev_item: { name: 'Presenter: Previous Presentation in the Block', options: [], callback: async () => { await this.presenterCommand('prevItem'); } },
+      presenter_goto_item: {
+        name: 'Presenter: Switch to Presentation in the Block on Air',
+        options: [
+          { type: 'number', id: 'number', label: 'Presentation number in the block (1 = first)', default: 1, min: 1, max: 999 },
+          { type: 'textinput', id: 'name', label: 'Or name (part of it; if filled, the number is ignored)', default: '' }
+        ],
+        callback: async (action) => { await this.presenterGotoItem(action.options.number, action.options.name); }
+      },
+      presenter_start: {
+        name: 'Presenter: Start Presenting a Block',
+        options: [
+          { type: 'number', id: 'block', label: 'Block number (1 = first)', default: 1, min: 1, max: 999 },
+          { type: 'textinput', id: 'blockName', label: 'Or block name (part of it; if filled, the number is ignored)', default: '' },
+          { type: 'number', id: 'item', label: 'Start at presentation number (0 = the first one)', default: 0, min: 0, max: 999 }
+        ],
+        callback: async (action) => { await this.presenterStart(action.options.block, action.options.blockName, action.options.item); }
+      },
+      presenter_reopen: { name: 'Presenter: Reopen (after PowerPoint closed)', options: [], callback: async () => { await this.presenterCommand('reopen'); } },
+      presenter_stop: { name: 'Presenter: End the Show (closes the screen)', options: [], callback: async () => { await this.presenterCommand('stop'); } }
 
     });
   }
@@ -545,6 +616,42 @@ class OnCueInstance extends InstanceBase {
         callback: () => !!this.state.player.stopAtEnd
       },
 
+      // ── Presenter ──────────────────────────────────────────────────────
+      presenter_on_air: {
+        name: 'Presenter: Show on Air',
+        type: 'boolean',
+        defaultStyle: { bgcolor: combineRgb(220, 53, 69), color: combineRgb(255, 255, 255) },
+        options: [],
+        callback: () => !!(this.state.presenter && this.state.presenter.active)
+      },
+      presenter_screen: {
+        name: 'Presenter: Black / White / Hold on Screen',
+        type: 'boolean',
+        defaultStyle: { bgcolor: combineRgb(0, 123, 255), color: combineRgb(255, 255, 255) },
+        options: [{
+          type: 'dropdown', id: 'overlay', label: 'Screen', default: 'black',
+          choices: [{ id: 'black', label: 'Black' }, { id: 'white', label: 'White' }, { id: 'hold', label: 'Hold' }, { id: 'any', label: 'Any of them' }]
+        }],
+        callback: (feedback) => {
+          const o = this.state.presenter && this.state.presenter.active ? this.state.presenter.overlay : null;
+          return feedback.options.overlay === 'any' ? !!o : o === feedback.options.overlay;
+        }
+      },
+      presenter_at_end: {
+        name: 'Presenter: End of the Presentation',
+        type: 'boolean',
+        defaultStyle: { bgcolor: combineRgb(255, 165, 0), color: combineRgb(0, 0, 0) },
+        options: [],
+        callback: () => !!(this.state.presenter && this.state.presenter.active && this.state.presenter.atEnd)
+      },
+      presenter_problem: {
+        name: 'Presenter: PowerPoint Closed (needs Reopen)',
+        type: 'boolean',
+        defaultStyle: { bgcolor: combineRgb(220, 53, 69), color: combineRgb(255, 255, 255) },
+        options: [],
+        callback: () => { const p = this.state.presenter || {}; return !!(p.active && (p.gone || p.ended)); }
+      },
+
       // ── General ────────────────────────────────────────────────────────
       oncue_connected: {
         name: 'OnCue: Connected',
@@ -566,7 +673,7 @@ class OnCueInstance extends InstanceBase {
         defaultStyle: { bgcolor: combineRgb(0, 123, 255), color: combineRgb(255, 255, 255) },
         options: [{
           type: 'dropdown', id: 'module', label: 'Module', default: 'timer',
-          choices: [{ id: 'timer', label: 'Timer' }, { id: 'teleprompter', label: 'Teleprompter' }, { id: 'player', label: 'Player' }]
+          choices: [{ id: 'timer', label: 'Timer' }, { id: 'teleprompter', label: 'Teleprompter' }, { id: 'player', label: 'Player' }, { id: 'presenter', label: 'Presenter' }]
         }],
         callback: (feedback) => !!(this.connected && this.state.modules && this.state.modules[feedback.options.module])
       }
@@ -608,7 +715,20 @@ class OnCueInstance extends InstanceBase {
       { variableId: 'oncue_connection',  name: 'OnCue: connection (connected/disconnected)' },
       { variableId: 'timer_open',        name: 'OnCue: Timer open (yes/no)' },
       { variableId: 'tp_open',           name: 'OnCue: Teleprompter open (yes/no)' },
-      { variableId: 'player_open',       name: 'OnCue: Player open (yes/no)' }
+      { variableId: 'player_open',       name: 'OnCue: Player open (yes/no)' },
+
+      { variableId: 'presenter_open',      name: 'OnCue: Presenter open (yes/no)' },
+      { variableId: 'presenter_status',    name: 'Presenter: status (off/live/black/white/hold/end/problem)' },
+      { variableId: 'presenter_block',     name: 'Presenter: block on air' },
+      { variableId: 'presenter_item',      name: 'Presenter: presentation on air' },
+      { variableId: 'presenter_speaker',   name: 'Presenter: speaker of the presentation on air' },
+      { variableId: 'presenter_next_item', name: 'Presenter: next presentation in the block' },
+      { variableId: 'presenter_slide',     name: 'Presenter: current slide/page' },
+      { variableId: 'presenter_total',     name: 'Presenter: total slides/pages' },
+      { variableId: 'presenter_position',  name: 'Presenter: slide position (e.g. 3/40)' },
+      { variableId: 'presenter_click',     name: 'Presenter: animation click (e.g. 2/4, empty without animations)' },
+      { variableId: 'presenter_item_time', name: 'Presenter: time on the current presentation (MM:SS)' },
+      { variableId: 'presenter_show_time', name: 'Presenter: show time (HH:MM:SS)' }
     ]);
   }
 
@@ -720,6 +840,15 @@ class OnCueInstance extends InstanceBase {
 
     const pp = this.getPlayerPosition();
     const modules = this.state.modules || {};
+
+    // Presenter
+    const pr = this.state.presenter || {};
+    const live = !!(pr.open && pr.active);
+    let prStatus = 'off';
+    if (live) prStatus = (pr.gone || pr.ended) ? 'problem' : pr.overlay ? pr.overlay : pr.atEnd ? 'end' : 'live';
+    const since = (ts) => (live && ts ? Math.max(0, (Date.now() - ts) / 1000) : null);
+    const itemSecs = since(pr.itemStartedAt);
+    const showSecs = since(pr.showStartedAt);
     const yesNo = (v) => (v ? 'yes' : 'no');
 
     this.setVariableValues({
@@ -738,6 +867,19 @@ class OnCueInstance extends InstanceBase {
       timer_open: this.state.modules ? yesNo(modules.timer) : '',
       tp_open: this.state.modules ? yesNo(modules.teleprompter) : '',
       player_open: this.state.modules ? yesNo(modules.player) : '',
+
+      presenter_open: this.state.modules ? yesNo(modules.presenter) : '',
+      presenter_status: prStatus,
+      presenter_block: live ? (pr.blockName || '') : '',
+      presenter_item: live ? (pr.itemName || '') : '',
+      presenter_speaker: live ? (pr.speaker || '') : '',
+      presenter_next_item: live ? (pr.nextItemName || '') : '',
+      presenter_slide: live && pr.slide ? pr.slide : '',
+      presenter_total: live && pr.total ? pr.total : '',
+      presenter_position: live && pr.slide ? `${pr.slide}/${pr.total || '?'}` : '',
+      presenter_click: live && pr.kind === 'ppt' && pr.clicks > 0 && !pr.atEnd ? `${pr.click}/${pr.clicks}` : '',
+      presenter_item_time: itemSecs === null ? '' : OnCueInstance.fmtMS(itemSecs).padStart(5, '0'),
+      presenter_show_time: showSecs === null ? '' : OnCueInstance.fmtHMS(showSecs),
 
       timer_time: timeStr,
       timer_status: timerStatus,

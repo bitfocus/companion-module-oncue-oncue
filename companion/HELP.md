@@ -1,12 +1,12 @@
 # OnCue
 
-Control OnCue's Timer, Teleprompter, and Audio Player modules from Bitfocus Companion.
+Control OnCue's Timer, Teleprompter, Audio Player and Presenter modules from Bitfocus Companion.
 
-[OnCue](https://oncue.com.br) is a live-event production suite (Timer, Teleprompter, Audio Player) built for Windows. This module connects to it over your local network and lets Companion trigger and monitor it in real time.
+[OnCue](https://oncue.com.br) is a live-event production suite (Timer, Teleprompter, Audio Player, Presenter) built for Windows. This module connects to it over your local network and lets Companion trigger and monitor it in real time.
 
 ## Setup
 
-1. In OnCue, keep the Timer, Teleprompter, and/or Player windows open on the computer you want to control — this module talks to whichever ones are open.
+1. In OnCue, keep the Timer, Teleprompter, Player and/or Presenter windows open on the computer you want to control — this module talks to whichever ones are open.
 2. In Companion, add a new connection using this module.
 3. Set **IP** to the local network address of the computer running OnCue (e.g. `192.168.1.50`). Use `127.0.0.1` if Companion runs on the same machine.
 4. Leave **Port** at its default unless you changed it in OnCue.
@@ -48,6 +48,16 @@ Control OnCue's Timer, Teleprompter, and Audio Player modules from Bitfocus Comp
 - Play Track by Number (playlist)
 - Go to Cue In
 
+**Presenter** (PowerPoint and PDF presentations)
+- Next / Previous (a click with animations, or the next slide)
+- Go to Slide/Page
+- Black Screen / White Screen / Hold Screen (press again to return to the slide) / Return to the Slide
+- Next / Previous Presentation in the Block
+- Switch to Presentation in the Block on Air (by number or name)
+- Start Presenting a Block (by number or name, optionally at a given presentation)
+- Reopen (after PowerPoint was closed during the show)
+- End the Show
+
 ## Feedbacks
 
 - Timer: Running / Paused / Stopped
@@ -64,7 +74,11 @@ Control OnCue's Timer, Teleprompter, and Audio Player modules from Bitfocus Comp
 - Teleprompter: Scrolling Down
 - Player: Stop at End of Track enabled
 - OnCue: Connected / Not Connected
-- OnCue: Module Open (Timer, Teleprompter or Player)
+- Presenter: Show on Air
+- Presenter: Black / White / Hold on Screen (choose which, or any)
+- Presenter: End of the Presentation
+- Presenter: PowerPoint Closed (needs Reopen)
+- OnCue: Module Open (Timer, Teleprompter, Player or Presenter)
 
 ## Variables
 
@@ -89,10 +103,17 @@ Control OnCue's Timer, Teleprompter, and Audio Player modules from Bitfocus Comp
 | `player_elapsed` / `player_remaining` | Elapsed and remaining time of the track (remaining goes to the Cue Out, if set) |
 | `player_next_track` | Next track |
 | `oncue_connection` | `connected` / `disconnected` |
-| `timer_open` / `tp_open` / `player_open` | Whether each module window is open (`yes`/`no`) |
+| `timer_open` / `tp_open` / `player_open` / `presenter_open` | Whether each module window is open (`yes`/`no`) |
+| `presenter_status` | `off`, `live`, `black`, `white`, `hold`, `end` or `problem` (PowerPoint closed) |
+| `presenter_block` / `presenter_item` / `presenter_speaker` | Block, presentation and speaker on air |
+| `presenter_next_item` | Next presentation in the block |
+| `presenter_slide` / `presenter_total` / `presenter_position` | Current slide or page, total, and both together (e.g. `3/40`) |
+| `presenter_click` | Animation click on the slide (e.g. `2/4`; empty without animations) |
+| `presenter_item_time` / `presenter_show_time` | Time on the current presentation and since the show started |
 
 ## Notes
 
 - OnCue and Companion need to be on the same local network. No internet connection is required.
-- The actions, feedbacks and variables added in module 1.4.0 need OnCue 1.0.2 or newer. With an older OnCue, those buttons simply do nothing; everything else keeps working.
-- This module was built for OnCue's own Timer/Teleprompter/Player modules and does not control third-party software.
+- The actions, feedbacks and variables added in module 1.4.0 need OnCue 1.0.2 or newer, and the Presenter items added in 1.6.0 need OnCue 1.0.3 or newer. With an older OnCue, those buttons simply do nothing; everything else keeps working.
+- The Presenter is controlled only while its window is open in OnCue (not when it is used as a media desk). Starting a block, switching presentations and ending the show act right away, with no confirmation: put them on buttons that are hard to press by mistake.
+- This module was built for OnCue's own Timer/Teleprompter/Player/Presenter modules and does not control third-party software.

@@ -1,7 +1,7 @@
 {
   "name": "companion-module-oncue-oncue",
-  "version": "1.4.0",
-  "description": "Companion module for OnCue (Timer, Teleprompter, Player)",
+  "version": "1.6.0",
+  "description": "Companion module for OnCue (Timer, Teleprompter, Player, Presenter)",
   "main": "main.js",
   "engines": {
     "node": "^22.8"
